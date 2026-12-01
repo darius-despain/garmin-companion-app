@@ -284,4 +284,199 @@ describe("GarminSqliteStore & GarminSyncService", () => {
     expect(sample.dataset.activities.road.length).toBeGreaterThan(0);
     expect(sample.dataset.activities.strength?.length).toBeGreaterThan(0);
   });
+
+  it("persists nested v2 dailySummaries heartRate.restingValue without calling dailyHeartRate", async () => {
+    const store = new GarminSqliteStore(createNodeSqliteAdapter());
+    await store.init();
+    const requestedUrls: string[] = [];
+
+    const client = new GarminPersonalApiClient({
+      apiKeyProvider: async () => "GCDC_V2_KEY",
+      sleepMs: async () => {},
+      maxRetries: 0,
+      fetchImpl: async (url) => {
+        const u = String(url);
+        requestedUrls.push(u);
+        if (u.endsWith("/token")) {
+          return new Response(JSON.stringify({ access_token: "tok", expires_in: 3600 }), { status: 200 });
+        }
+        if (u.includes("/v2/dailysummaries")) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  calendarDate: "2026-11-22",
+                  heartRate: { restingValue: 53, minValue: 47, maxValue: 140 },
+                  stress: { avgLevel: 24 },
+                  bodyBattery: { maxValue: 88 },
+                },
+                {
+                  calendarDate: "2026-11-23",
+                  heartRate: { restingValue: 52, minValue: 46, maxValue: 138 },
+                  stress: { avgLevel: 21 },
+                  bodyBattery: { maxValue: 92 },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify([]), { status: 200 });
+      },
+    });
+
+    const sync = new GarminSyncService(client, store);
+    const outcome = await sync.syncNow({ todayIso: "2026-11-24" });
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.partial).toBe(false);
+    expect(outcome.warnings).toEqual([]);
+    expect(outcome.metadata.coverage?.rhrDays).toBe(2);
+    expect(requestedUrls.some((u) => u.includes("/dailyHeartRate"))).toBe(false);
+
+    const rows = await store.getDailyMetrics("2026-11-22", "2026-11-23");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].restingHr).toBe(53);
+    expect(rows[1].restingHr).toBe(52);
+    expect(rows[1].stress).toBe(21);
+    expect(rows[1].bodyBattery).toBe(92);
+
+    const dataset = await store.toAnalyticsDataset();
+    expect(dataset.rhr["2026-11-23"]?.resting_hr).toBe(52);
+  });
+
+  it("falls back to dailyHeartRate when v2 dailySummaries omits RHR, and warns if RHR remains absent", async () => {
+    const store = new GarminSqliteStore(createNodeSqliteAdapter());
+    await store.init();
+    const requestedUrls: string[] = [];
+    let returnHrFromFallback = true;
+
+    const client = new GarminPersonalApiClient({
+      apiKeyProvider: async () => "GCDC_FALLBACK_KEY",
+      sleepMs: async () => {},
+      maxRetries: 0,
+      fetchImpl: async (url) => {
+        const u = String(url);
+        requestedUrls.push(u);
+        if (u.endsWith("/token")) {
+          return new Response(JSON.stringify({ access_token: "tok", expires_in: 3600 }), { status: 200 });
+        }
+        if (u.includes("/v2/dailysummaries")) {
+          return new Response(
+            JSON.stringify({
+              data: [{ calendarDate: "2026-11-23", stress: { avgLevel: 25 } }],
+            }),
+            { status: 200 }
+          );
+        }
+        if (u.includes("/wellness-service/wellness/dailyHeartRate")) {
+          const date = new URL(u).searchParams.get("date");
+          if (returnHrFromFallback && date === "2026-11-23") {
+            return new Response(
+              JSON.stringify({ calendarDate: "2026-11-23", restingHeartRate: 50 }),
+              { status: 200 }
+            );
+          }
+          return new Response("Not Found", { status: 404 });
+        }
+        return new Response(JSON.stringify([]), { status: 200 });
+      },
+    });
+
+    const sync = new GarminSyncService(client, store);
+    const first = await sync.syncNow({ todayIso: "2026-11-24" });
+
+    expect(first.ok).toBe(true);
+    expect(first.partial).toBe(false);
+    expect(first.warnings).toEqual([]);
+    expect(first.metadata.coverage?.rhrDays).toBe(1);
+    expect(requestedUrls.some((u) => u.includes("/wellness-service/wellness/dailyHeartRate"))).toBe(true);
+
+    const rows = await store.getDailyMetrics("2026-11-23", "2026-11-23");
+    expect(rows[0].restingHr).toBe(50);
+    expect(rows[0].stress).toBe(25);
+
+    // When both dailySummaries and dailyHeartRate yield 0 RHR values, surface non-fatal diagnostic warning
+    const emptyRhrStore = new GarminSqliteStore(createNodeSqliteAdapter());
+    await emptyRhrStore.init();
+    returnHrFromFallback = false;
+    const syncNoRhr = new GarminSyncService(client, emptyRhrStore);
+    const second = await syncNoRhr.syncNow({ todayIso: "2026-11-24" });
+    expect(second.ok).toBe(true);
+    expect(second.partial).toBe(true);
+    expect(second.warnings).toContain(
+      "dailySummaries: No resting heart rate values found in response payload."
+    );
+  });
+
+  it("automatically backfills full 28-day window when cached dailyMetricDays > 0 and rhrDays === 0", async () => {
+    const store = new GarminSqliteStore(createNodeSqliteAdapter());
+    await store.init();
+
+    // Seed prior cache state where sleep synced completely earlier, but RHR had 0 days
+    await store.upsertDailyMetrics([
+      {
+        date: "2026-11-23",
+        sleepDurationHours: 8,
+        sleepScore: 89,
+        hrvValue: 58,
+        hrvBaseline: 54,
+        hrvStatus: "BALANCED",
+        restingHr: null,
+        stress: 22,
+        bodyBattery: 85,
+      },
+    ]);
+    const seededCoverage = await store.computeCoverage("2026-10-27", "2026-11-23");
+    expect(seededCoverage.dailyMetricDays).toBe(1);
+    expect(seededCoverage.rhrDays).toBe(0);
+
+    await store.saveSyncMetadata({
+      lastSyncAt: "2026-11-24T06:00:00Z",
+      lastSuccessfulSyncAt: "2026-11-24T06:00:00Z",
+      lastCompleteSyncEnd: "2026-11-23",
+      requestedStart: "2026-10-27",
+      requestedEnd: "2026-11-23",
+      coverage: seededCoverage,
+      warnings: [],
+    });
+
+    const client = new GarminPersonalApiClient({
+      apiKeyProvider: async () => "GCDC_BACKFILL_KEY",
+      sleepMs: async () => {},
+      maxRetries: 0,
+      fetchImpl: async (url) => {
+        const u = String(url);
+        if (u.endsWith("/token")) {
+          return new Response(JSON.stringify({ access_token: "tok", expires_in: 3600 }), { status: 200 });
+        }
+        if (u.includes("/v2/dailysummaries")) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                { calendarDate: "2026-11-01", heartRate: { restingValue: 54 } },
+                { calendarDate: "2026-11-23", heartRate: { restingValue: 51 } },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify([]), { status: 200 });
+      },
+    });
+
+    const sync = new GarminSyncService(client, store);
+    const backfill = await sync.syncNow({ todayIso: "2026-11-24" });
+    expect(backfill.requestedStart).toBe("2026-10-27");
+    expect(backfill.requestedEnd).toBe("2026-11-23");
+    expect(backfill.metadata.coverage?.rhrDays).toBe(2);
+
+    const rows = await store.getDailyMetrics("2026-10-27", "2026-11-23");
+    expect(rows.find((r) => r.date === "2026-11-01")?.restingHr).toBe(54);
+    expect(rows.find((r) => r.date === "2026-11-23")?.restingHr).toBe(51);
+
+    // Subsequent sync now narrows to 3-day overlap because rhrDays > 0
+    const nextIncremental = await sync.syncNow({ todayIso: "2026-11-24" });
+    expect(nextIncremental.requestedStart).toBe("2026-11-20");
+  });
 });

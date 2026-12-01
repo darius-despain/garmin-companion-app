@@ -2,10 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { ExpoCredentialStore, MemoryCredentialStore } from "../src/services/credentialStore";
 import {
   classifyActivityCategory,
+  GARMIN_RANGE_LIMITS,
+  GarminApiError,
   GarminAuthError,
   GarminPersonalApiClient,
   normalizeActivityPayload,
   normalizeBodyBatteryPayload,
+  normalizeDailyHeartRatePayload,
   normalizeDailySummariesPayload,
   normalizeHrvPayload,
   normalizeSleepPayload,
@@ -202,6 +205,43 @@ describe("GarminPersonalApiClient", () => {
     expect(result).toEqual([]);
     expect(sleeps).toEqual([2000, 200]); // Retry-After 2s, then exponential 100 * 2^1
   });
+
+  it("sends text/plain-compatible Accept header on token exchange to avoid HTTP 406 and JSON Accept on GET requests", async () => {
+    let tokenAcceptHeader = "";
+    let dataAcceptHeader = "";
+    const jwt = makeJwt(Math.floor(Date.now() / 1000) + 3600);
+
+    const client = new GarminPersonalApiClient({
+      apiKeyProvider: async () => "GCDC_KEY",
+      sleepMs: async () => {},
+      fetchImpl: async (url, init) => {
+        const headers = new Headers(init?.headers);
+        const accept = headers.get("accept") ?? "";
+        if (String(url).endsWith("/token")) {
+          tokenAcceptHeader = accept;
+          // Simulate Garmin token endpoint returning 406 when only application/json is accepted
+          if (!accept.includes("text/plain") && !accept.includes("*/*")) {
+            return new Response("Not Acceptable", { status: 406 });
+          }
+          return new Response(jwt, {
+            status: 200,
+            headers: { "Content-Type": "text/plain" },
+          });
+        }
+        dataAcceptHeader = accept;
+        return new Response(JSON.stringify([{ calendarDate: "2026-11-20", restingHeartRate: 51 }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    });
+
+    const summaries = await client.fetchDailySummariesRange("2026-11-20", "2026-11-20");
+    expect(summaries.get("2026-11-20")?.restingHr).toBe(51);
+    expect(tokenAcceptHeader).toContain("text/plain");
+    expect(dataAcceptHeader).toContain("application/json");
+    expect(dataAcceptHeader).toContain("*/*");
+  });
 });
 
 describe("CredentialStore", () => {
@@ -336,5 +376,215 @@ describe("CredentialStore", () => {
     const activities = results[5];
     expect(activities.some((a) => a.garminId === "200")).toBe(true);
     expect(activities).toHaveLength(50);
+  });
+
+  it("normalizes Garmin v2 daily summaries containers, nested heartRate/stress/bodyBattery, sentinels, and legacy flat arrays", () => {
+    const v2Wrapped = normalizeDailySummariesPayload({
+      data: [
+        {
+          calendarDate: "2026-11-29",
+          heartRate: { restingValue: 54, minValue: 48, maxValue: 145 },
+          stress: { avgLevel: 28 },
+          bodyBattery: { maxValue: 95 },
+        },
+      ],
+    });
+    expect(v2Wrapped.get("2026-11-29")).toEqual({
+      restingHr: 54,
+      stress: 28,
+      bodyBattery: 95,
+    });
+
+    const dailySummariesWrapped = normalizeDailySummariesPayload({
+      dailySummaries: [
+        {
+          summaryDate: "2026-11-28T00:00:00.0",
+          restingHeartRateInBeatsPerMinute: 56,
+          stress: { overallStressLevel: 22 },
+          bodyBattery: { atWakeTime: 88 },
+        },
+      ],
+    });
+    expect(dailySummariesWrapped.get("2026-11-28")).toEqual({
+      restingHr: 56,
+      stress: 22,
+      bodyBattery: 88,
+    });
+
+    const sentinelsAndLegacy = normalizeDailySummariesPayload([
+      {
+        calendarDate: "2026-11-27",
+        heartRate: { restingValue: 0, restingHeartRate: -1 },
+        restingHeartRate: 0,
+        restingHr: 55,
+        averageStressLevel: -1,
+        bodyBatteryMostRecentValue: -2,
+        bodyBattery: { mostRecentValue: 74 },
+      },
+      {
+        calendarDate: "2026-11-26",
+        restingHeartRate: -1,
+        averageStressLevel: -2,
+      },
+      {
+        calendarDate: "2026-11-25",
+        restingHeartRate: 51,
+        averageStressLevel: 24,
+        bodyBatteryMostRecentValue: 81,
+      },
+    ]);
+    expect(sentinelsAndLegacy.get("2026-11-27")).toEqual({
+      restingHr: 55,
+      stress: null,
+      bodyBattery: 74,
+    });
+    expect(sentinelsAndLegacy.get("2026-11-26")).toEqual({
+      restingHr: null,
+      stress: null,
+      bodyBattery: null,
+    });
+    expect(sentinelsAndLegacy.get("2026-11-25")).toEqual({
+      restingHr: 51,
+      stress: 24,
+      bodyBattery: 81,
+    });
+
+    const singleObject = normalizeDailySummariesPayload({
+      date: "2026-11-24",
+      heart_rate: { restingHeartRate: 53 },
+      stress: 19,
+      body_battery: { highestValue: 90 },
+    });
+    expect(singleObject.get("2026-11-24")).toEqual({
+      restingHr: 53,
+      stress: 19,
+      bodyBattery: 90,
+    });
+  });
+
+  it("normalizes dailyHeartRate payloads and fetches ranges with 404/204 tolerance, error propagation, and auth propagation", async () => {
+    expect(normalizeDailyHeartRatePayload({ calendarDate: "2026-11-29", restingHeartRate: 54 })).toEqual({
+      date: "2026-11-29",
+      restingHr: 54,
+    });
+    expect(
+      normalizeDailyHeartRatePayload({
+        data: { date: "2026-11-28", heartRate: { restingValue: 52 } },
+      })
+    ).toEqual({
+      date: "2026-11-28",
+      restingHr: 52,
+    });
+    expect(
+      normalizeDailyHeartRatePayload([
+        { calendarDate: "2026-11-27", restingHeartRate: 0, lastSevenDaysAvgRestingHeartRate: 55 },
+      ])
+    ).toEqual({
+      date: "2026-11-27",
+      restingHr: 55,
+    });
+    expect(normalizeDailyHeartRatePayload({ calendarDate: "2026-11-26", restingHeartRate: -1 })).toEqual({
+      date: "2026-11-26",
+      restingHr: null,
+    });
+
+    const seenDates: string[] = [];
+    const client = new GarminPersonalApiClient({
+      apiKeyProvider: async () => "GCDC_HR_KEY",
+      sleepMs: async () => {},
+      maxRetries: 0,
+      fetchImpl: async (url) => {
+        const u = String(url);
+        if (u.endsWith("/token")) {
+          return new Response(JSON.stringify({ access_token: "tok", expires_in: 3600 }), { status: 200 });
+        }
+        const date = new URL(u).searchParams.get("date") ?? "";
+        seenDates.push(date);
+        if (date === "2026-11-26") {
+          return new Response("Not Found", { status: 404 });
+        }
+        if (date === "2026-11-27") {
+          return new Response("", { status: 204 });
+        }
+        if (date === "2026-11-28") {
+          return new Response(JSON.stringify({ calendarDate: "2026-11-28", restingHeartRate: 53 }), {
+            status: 200,
+          });
+        }
+        return new Response(JSON.stringify({ data: { date: "2026-11-29", heartRate: { restingValue: 54 } } }), {
+          status: 200,
+        });
+      },
+    });
+
+    const hrMap = await client.fetchDailyHeartRateRange("2026-11-26", "2026-11-29", 2);
+    expect(seenDates).toEqual(["2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29"]);
+    expect(hrMap.size).toBe(2);
+    expect(hrMap.get("2026-11-28")).toEqual({ restingHr: 53 });
+    expect(hrMap.get("2026-11-29")).toEqual({ restingHr: 54 });
+
+    // Auth error must propagate immediately without being swallowed
+    const authFailClient = new GarminPersonalApiClient({
+      apiKeyProvider: async () => "GCDC_BAD_KEY",
+      sleepMs: async () => {},
+      maxRetries: 0,
+      fetchImpl: async () => new Response("Unauthorized", { status: 401 }),
+    });
+    await expect(authFailClient.fetchDailyHeartRateRange("2026-11-28", "2026-11-29")).rejects.toBeInstanceOf(
+      GarminAuthError
+    );
+
+    // Non-auth errors on all days rethrow the first error
+    const serverFailClient = new GarminPersonalApiClient({
+      apiKeyProvider: async () => "GCDC_SERVER_FAIL",
+      sleepMs: async () => {},
+      maxRetries: 0,
+      fetchImpl: async (url) => {
+        if (String(url).endsWith("/token")) {
+          return new Response(JSON.stringify({ access_token: "tok", expires_in: 3600 }), { status: 200 });
+        }
+        return new Response("Upstream error", { status: 500 });
+      },
+    });
+    await expect(serverFailClient.fetchDailyHeartRateRange("2026-11-28", "2026-11-29")).rejects.toBeInstanceOf(
+      GarminApiError
+    );
+  });
+
+  it("supports 4-tuple Body Battery readings, avoids misclassifying trail_biking, and chunks daily summaries by 30 days", async () => {
+    const bb = normalizeBodyBatteryPayload([
+      {
+        date: "2026-11-29",
+        bodyBatteryMostRecentValue: -1,
+        bodyBatteryValuesArray: [
+          [1744772000000, "MEASURED", 35, 3.0],
+          [1744772400000, "MEASURED", 40, 3.0],
+          [1744772800000, "UNMEASURED", -1, 3.0],
+        ],
+      },
+    ]);
+    expect(bb.get("2026-11-29")).toEqual({ bodyBattery: 40 });
+
+    expect(classifyActivityCategory("trail_biking")).toBe("other");
+    expect(classifyActivityCategory("trail_running")).toBe("trail_run");
+    expect(GARMIN_RANGE_LIMITS.dailySummaryDays).toBe(30);
+
+    const summaryUrls: string[] = [];
+    const client = new GarminPersonalApiClient({
+      apiKeyProvider: async () => "GCDC_CHUNK_KEY",
+      sleepMs: async () => {},
+      fetchImpl: async (url) => {
+        const u = String(url);
+        if (u.endsWith("/token")) {
+          return new Response(JSON.stringify({ access_token: "tok", expires_in: 3600 }), { status: 200 });
+        }
+        summaryUrls.push(u);
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      },
+    });
+    await client.fetchDailySummariesRange("2026-10-01", "2026-11-15");
+    expect(summaryUrls).toHaveLength(2);
+    expect(summaryUrls[0]).toContain("startDate=2026-10-01&endDate=2026-10-30");
+    expect(summaryUrls[1]).toContain("startDate=2026-10-31&endDate=2026-11-15");
   });
 });

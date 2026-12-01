@@ -20,7 +20,7 @@ export const GARMIN_RANGE_LIMITS = {
   sleepDays: 31,
   bodyBatteryDays: 31,
   hrvDays: 365,
-  dailySummaryDays: 365,
+  dailySummaryDays: 30,
   activityPageLimit: 50,
 } as const;
 
@@ -226,6 +226,12 @@ function asNullableString(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
 function parseGarminTimestampAsUtcMs(ts: string): number {
   const trimmed = ts.trim().replace(" ", "T");
   if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(trimmed)) {
@@ -236,7 +242,7 @@ function parseGarminTimestampAsUtcMs(ts: string): number {
 
 export function classifyActivityCategory(rawTypeKey: string): ActivityCategory {
   const normalized = rawTypeKey.toLowerCase().trim();
-  if (TRAIL_RUN_TYPES.has(normalized) || normalized.includes("trail")) {
+  if (TRAIL_RUN_TYPES.has(normalized) || (normalized.includes("trail") && normalized.includes("run"))) {
     return "trail_run";
   }
   if (ROAD_RUN_TYPES.has(normalized) || normalized.includes("run")) {
@@ -421,6 +427,16 @@ function firstNonNegativeNumber(...values: unknown[]): number | null {
   return null;
 }
 
+function firstPositiveNumber(...values: unknown[]): number | null {
+  for (const val of values) {
+    const n = asFiniteNumber(val);
+    if (n !== null && n > 0) {
+      return n;
+    }
+  }
+  return null;
+}
+
 export function normalizeBodyBatteryPayload(
   payload: unknown
 ): Map<string, { bodyBattery: number | null }> {
@@ -442,7 +458,11 @@ export function normalizeBodyBatteryPayload(
 
     if (bodyBattery === null && Array.isArray(row.bodyBatteryValuesArray)) {
       const readings = (row.bodyBatteryValuesArray as unknown[])
-        .map((pair) => (Array.isArray(pair) ? asFiniteNumber(pair[1]) : null))
+        .map((pair) => {
+          if (!Array.isArray(pair)) return null;
+          // Support both 2-tuple [ts, level] and 4-tuple [ts, "MEASURED", level, version].
+          return asFiniteNumber(pair[1]) ?? asFiniteNumber(pair[2]);
+        })
         .filter((v): v is number => v !== null && v >= 0);
       if (readings.length > 0) {
         bodyBattery = readings[readings.length - 1];
@@ -461,28 +481,96 @@ export function normalizeDailySummariesPayload(
     string,
     { restingHr: number | null; stress: number | null; bodyBattery: number | null }
   >();
-  const items = Array.isArray(payload) ? payload : [];
+
+  let items: unknown[] = [];
+  if (Array.isArray(payload)) {
+    items = payload;
+  } else {
+    const obj = asRecord(payload);
+    if (obj) {
+      const candidateArray = [obj.data, obj.dailySummaries, obj.summaries, obj.items, obj.values].find(
+        Array.isArray
+      );
+      if (candidateArray) {
+        items = candidateArray;
+      } else if ((obj.calendarDate ?? obj.date ?? obj.summaryDate) != null) {
+        items = [obj];
+      }
+    }
+  }
+
   for (const item of items) {
-    if (!item || typeof item !== "object") continue;
-    const row = item as Record<string, unknown>;
-    const date = asNullableString(row.calendarDate)?.slice(0, 10);
+    const row = asRecord(item);
+    if (!row) continue;
+    const date = asNullableString(row.calendarDate ?? row.date ?? row.summaryDate)?.slice(0, 10);
     if (!date) continue;
 
-    const rhr = asFiniteNumber(row.restingHeartRate);
-    const rawStress = asFiniteNumber(row.averageStressLevel);
+    const heartRateObj = asRecord(row.heartRate ?? row.heart_rate);
+    const stressObj = asRecord(row.stress);
+    const bodyBatteryObj = asRecord(row.bodyBattery ?? row.body_battery);
+
+    const rhr = firstPositiveNumber(
+      heartRateObj?.restingValue,
+      heartRateObj?.restingHeartRate,
+      heartRateObj?.resting,
+      row.restingHeartRate,
+      row.restingHeartRateInBeatsPerMinute,
+      row.restingHr
+    );
+    const rawStress = asFiniteNumber(
+      row.averageStressLevel ??
+        stressObj?.avgLevel ??
+        stressObj?.averageLevel ??
+        stressObj?.overallStressLevel ??
+        (typeof row.stress === "number" ? row.stress : null)
+    );
     const bb = firstNonNegativeNumber(
       row.bodyBatteryMostRecentValue,
       row.bodyBatteryHighestValue,
-      row.bodyBatteryAtWakeTime
+      row.bodyBatteryAtWakeTime,
+      bodyBatteryObj?.mostRecentValue,
+      bodyBatteryObj?.maxValue,
+      bodyBatteryObj?.highestValue,
+      bodyBatteryObj?.atWakeTime
     );
 
     result.set(date, {
-      restingHr: rhr !== null && rhr > 0 ? rhr : null,
+      restingHr: rhr,
       stress: rawStress !== null && rawStress >= 0 ? rawStress : null,
       bodyBattery: bb,
     });
   }
   return result;
+}
+
+export function normalizeDailyHeartRatePayload(
+  payload: unknown
+): { date: string | null; restingHr: number | null } {
+  let obj: Record<string, unknown> | null = null;
+  if (Array.isArray(payload)) {
+    obj = payload.map(asRecord).find((item): item is Record<string, unknown> => item !== null) ?? null;
+  } else {
+    const root = asRecord(payload);
+    if (root) {
+      obj = asRecord(root.data) ?? root;
+    }
+  }
+  if (!obj) {
+    return { date: null, restingHr: null };
+  }
+
+  const date = asNullableString(obj.calendarDate ?? obj.date)?.slice(0, 10) ?? null;
+  const heartRateObj = asRecord(obj.heartRate ?? obj.heart_rate);
+  const restingHr = firstPositiveNumber(
+    heartRateObj?.restingValue,
+    heartRateObj?.restingHeartRate,
+    obj.restingHeartRate,
+    obj.restingHeartRateInBeatsPerMinute,
+    obj.restingHr,
+    obj.lastSevenDaysAvgRestingHeartRate
+  );
+
+  return { date, restingHr };
 }
 
 function parseRetryAfterHeaderMs(response: Response): number | null {
@@ -567,7 +655,7 @@ export class PersonalApiAuthenticator {
         method: "POST",
         headers: {
           Authorization: `ApiKey ${apiKey.trim()}`,
-          Accept: "application/json",
+          Accept: "text/plain, application/json;q=0.9, */*;q=0.8",
         },
       });
 
@@ -630,7 +718,7 @@ export class GarminPersonalApiClient {
         method: "GET",
         headers: {
           Authorization: `Bearer ${token}`,
-          Accept: "application/json",
+          Accept: "application/json, */*;q=0.8",
         },
       });
 
@@ -797,6 +885,68 @@ export class GarminPersonalApiClient {
         merged.set(date, val);
       }
     }
+    return merged;
+  }
+
+  async fetchDailyHeartRateRange(
+    startDate: string,
+    endDate: string,
+    concurrency = 4
+  ): Promise<Map<string, { restingHr: number | null }>> {
+    const merged = new Map<string, { restingHr: number | null }>();
+    const startNorm = startDate.slice(0, 10);
+    const endNorm = endDate.slice(0, 10);
+    if (startNorm > endNorm) {
+      return merged;
+    }
+
+    const dates: string[] = [];
+    let cursor = startNorm;
+    while (cursor <= endNorm) {
+      dates.push(cursor);
+      cursor = addDaysIso(cursor, 1);
+    }
+
+    const batchSize = Number.isFinite(concurrency) ? Math.max(1, Math.floor(concurrency)) : 4;
+    let firstOtherError: unknown = null;
+    let otherErrorCount = 0;
+
+    for (let i = 0; i < dates.length; i += batchSize) {
+      const chunk = dates.slice(i, i + batchSize);
+      const results = await Promise.all(
+        chunk.map(async (date) => {
+          try {
+            const payload = await this.getJson<unknown>(
+              `/wellness-service/wellness/dailyHeartRate?date=${date}`
+            );
+            return { date, parsed: normalizeDailyHeartRatePayload(payload) };
+          } catch (err) {
+            if (err instanceof GarminAuthError) {
+              throw err;
+            }
+            if (err instanceof GarminApiError && (err.status === 404 || err.status === 204)) {
+              return null;
+            }
+            otherErrorCount += 1;
+            if (firstOtherError === null) {
+              firstOtherError = err;
+            }
+            return null;
+          }
+        })
+      );
+
+      for (const entry of results) {
+        if (entry && entry.parsed.restingHr !== null) {
+          merged.set(entry.parsed.date ?? entry.date, { restingHr: entry.parsed.restingHr });
+        }
+      }
+    }
+
+    if (dates.length > 0 && otherErrorCount === dates.length && firstOtherError !== null) {
+      throw firstOtherError;
+    }
+
     return merged;
   }
 }

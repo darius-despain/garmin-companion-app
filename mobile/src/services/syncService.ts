@@ -14,7 +14,7 @@ import {
   GarminPersonalApiClient,
   mergeDailyMetrics,
 } from "./garminPersonalApi";
-import type { GarminSqliteStore } from "../storage/sqliteStore";
+import type { GarminDataStore } from "../storage/storeTypes";
 import type { SyncMetadata } from "../types/garmin";
 
 export interface SyncOptions {
@@ -44,7 +44,7 @@ export class GarminSyncService {
 
   constructor(
     private readonly client: GarminPersonalApiClient,
-    private readonly store: GarminSqliteStore
+    private readonly store: GarminDataStore
   ) {}
 
   async syncNow(options: SyncOptions = {}): Promise<SyncOutcome> {
@@ -71,10 +71,15 @@ export class GarminSyncService {
     const fullRangeStart = addDaysIso(requestedEnd, -(initialDays - 1));
 
     // Only narrow to the incremental overlap window after a COMPLETE (warning-free) sync.
-    // If a prior sync was partial, re-request from the last complete watermark (or full 28-day window)
-    // so missing endpoints are automatically backfilled on retry.
+    // If a prior sync was partial, or an existing live cache has daily metrics with 0 RHR days,
+    // re-request the full window so missing endpoints / RHR baselines are automatically backfilled.
+    const needsRhrBackfill =
+      priorMeta.coverage !== null &&
+      priorMeta.coverage.dailyMetricDays > 0 &&
+      priorMeta.coverage.rhrDays === 0;
+
     let requestedStart: string;
-    if (!options.forceFullRange && priorMeta.lastCompleteSyncEnd) {
+    if (!options.forceFullRange && priorMeta.lastCompleteSyncEnd && !needsRhrBackfill) {
       const overlapStart = addDaysIso(priorMeta.lastCompleteSyncEnd, -Math.max(1, overlapDays));
       requestedStart = overlapStart > requestedEnd ? fullRangeStart : overlapStart;
     } else {
@@ -118,12 +123,58 @@ export class GarminSyncService {
       }
     }
 
+    let summaryRhrCount = 0;
+    const mergedDailySummaries = new Map<
+      string,
+      { restingHr: number | null; stress: number | null; bodyBattery: number | null }
+    >();
+    if (dailySummaries) {
+      for (const [date, entry] of dailySummaries) {
+        if (entry.restingHr !== null) {
+          summaryRhrCount += 1;
+        }
+        mergedDailySummaries.set(date, { ...entry });
+      }
+    }
+
+    if (
+      summaryRhrCount === 0 &&
+      succeededEndpoints > 0 &&
+      (allDates.size > 0 || dailySummaries === null)
+    ) {
+      const hrFallback = await runEndpoint("dailyHeartRate", () =>
+        this.client.fetchDailyHeartRateRange(requestedStart, requestedEnd)
+      );
+      if (hrFallback) {
+        for (const [date, entry] of hrFallback) {
+          if (entry.restingHr === null) continue;
+          allDates.add(date);
+          const existing = mergedDailySummaries.get(date);
+          mergedDailySummaries.set(date, {
+            restingHr: entry.restingHr,
+            stress: existing?.stress ?? null,
+            bodyBattery: existing?.bodyBattery ?? null,
+          });
+        }
+      }
+    }
+
+    let finalRhrCount = 0;
+    for (const entry of mergedDailySummaries.values()) {
+      if (entry.restingHr !== null) {
+        finalRhrCount += 1;
+      }
+    }
+    if (dailySummaries !== null && allDates.size > 0 && finalRhrCount === 0) {
+      warnings.push("dailySummaries: No resting heart rate values found in response payload.");
+    }
+
     const mergedDaily = mergeDailyMetrics(allDates, {
       sleep: sleep ?? undefined,
       hrv: hrv ?? undefined,
       stress: stress ?? undefined,
       bodyBattery: bodyBattery ?? undefined,
-      dailySummaries: dailySummaries ?? undefined,
+      dailySummaries: mergedDailySummaries.size > 0 ? mergedDailySummaries : undefined,
     });
 
     const dailyMetricsUpserted =

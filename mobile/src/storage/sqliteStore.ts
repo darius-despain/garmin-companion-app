@@ -17,6 +17,9 @@ import type {
   SyncCoverage,
   SyncMetadata,
 } from "../types/garmin";
+import type { GarminDataStore } from "./storeTypes";
+
+export type { GarminDataStore } from "./storeTypes";
 
 export type SqlBindValue = string | number | null;
 
@@ -130,7 +133,7 @@ export async function openExpoSqliteStore(dbName = "garmin_companion.db"): Promi
   return store;
 }
 
-export class GarminSqliteStore {
+export class GarminSqliteStore implements GarminDataStore {
   private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(private readonly db: SqliteDatabaseLike) {}
