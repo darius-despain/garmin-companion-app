@@ -1,27 +1,27 @@
-# Garmin Readiness App
+# Garmin Companion
 
 A lightweight, local web application that pulls passive health and activity data from Garmin Connect, evaluates weekly conditioning trends, provides a daily "readiness budget," and diagnoses gaps in recovery or training.
 
 ## Features
 
 - **Passive Data Ingestion**: Extract sleep, HRV, RHR, stress, body battery, and run activities for the past 28 days
-- **Conditioning Trend Analysis**: Calculate aerobic efficiency and identify training trends (Improving/Stable/Detraining)
-- **Daily Readiness Budget**: 0-100 gauge with 3-tier status (PUSH/CRUISE/RECOVER) based on HRV, RHR, and sleep
+- **Conditioning Trend Analysis**: Calculate aerobic efficiency and identify training trends (`Improving` / `Holding` / `Slumping` / `No Data`)
+- **Daily Readiness Budget**: 0–100 gauge with 3-tier status (`PUSH` / `CRUISE` / `RECOVER`) based on HRV, RHR, and sleep
 - **Gap Analysis**: Prioritize recommendations based on sleep deficit, stress levels, or recovery windows
 
 ## Tech Stack
 
-- **Language**: Python 3.11+
-- **Garmin Ingestion**: `garminconnect` Python library (cyberjunky/python-garminconnect)
-- **UI Framework**: Streamlit
-- **Local Cache**: SQLite
+- **Language**: Python 3.11+ (Python 3.12 target for Garmin Personal API migration in `SPEC-002`)
+- **Garmin Ingestion**: `garminconnect` Python library (migration to official Personal API tracked in `SPEC-002`)
+- **UI Framework**: Streamlit + Plotly
+- **Local Cache**: SQLite schema initialized (`cache.db`; cache reads/writes tracked in `SPEC-002`)
 
 ## Setup
 
 ### Prerequisites
 
 ```bash
-pip install garminconnect streamlit plotly
+pip install garminconnect streamlit plotly pyyaml python-dotenv pandas
 ```
 
 ### Configuration
@@ -36,7 +36,7 @@ GARMIN_PASSWORD=your_password
 ### Running the App
 
 ```bash
-cd garmin-readiness-app
+cd garmin-companion-app
 streamlit run app.py --server.address=0.0.0.0
 ```
 
@@ -54,7 +54,7 @@ Handles login, token saving, and data retrieval for:
 
 ### 2. analytics.py
 
-Implements core analytical logic:
+Implements core analytical logic (pure Python stdlib):
 - Readiness Budget calculation (HRV, RHR, Sleep components)
 - Aerobic efficiency index
 - Conditioning trend detection
@@ -78,14 +78,19 @@ Streamlit dashboard implementing:
 
 ## Storage
 
-Data is cached locally in SQLite to:
-- Prevent rate-limiting Garmin servers
-- Ensure offline access
-- Maintain user privacy
+`garmin_client.py` initializes a local SQLite schema (`~/.garminconnect/cache.db`) for `daily_metrics` and `activities`; active reads/writes and offline viewing from cached syncs are tracked in `SPEC-002`.
+
+## Project Context & Docs
+
+- [AGENTS.md](AGENTS.md) — context router, upstream snapshot rules, and write-back contract
+- [Roadmap](docs/roadmap/ROADMAP.md) — milestone sequence and spec IDs
+- [Architecture](docs/domain/ARCHITECTURE.md) — current-state module boundaries and schemas
+- [Glossary](docs/domain/GLOSSARY.md) — current-state ubiquitous language and invariants
+- [ADRs](docs/adr/README.md) — durable architectural decisions
+- [Specs](docs/specs/) — `active/` dropzone, `ideas/` triage, `archive/` completed evidence, and templates
 
 ## Notes
 
 - Authentication tokens are stored locally in `~/.garminconnect` to avoid MFA prompts
-- The app respects Garmin Connect's rate limits
 - All processing happens locally for privacy
 - The app is designed for desktop execution with mobile viewing via local network

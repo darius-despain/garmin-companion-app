@@ -1,13 +1,31 @@
-# GAR-002 Garmin Personal API and local sync
+---
+id: SPEC-002
+legacy_id: GAR-002
+title: Garmin Personal API and local sync
+status: ready
+priority: unassigned
+target_packages:
+  - garmin_client.py
+  - app.py
+  - tests/conftest.py
+  - tests/test_app.py
+adrs_referenced:
+  - ADR-001
+  - ADR-002
+dependencies: []
+ux_mock_required: false
+feature_file: SPEC-002-garmin-personal-api.feature
+---
 
-- **Status** ready
-- **Priority** unassigned
-- **Source** Personal Garmin app request, 2026-11-21
-- **Dependencies** none identified
+# SPEC-002 — Garmin Personal API and local sync
+
+- **Legacy ID:** GAR-002
+- **Source:** Personal Garmin app request, 2026-11-21
+- **Dependencies:** none identified
 
 ## Problem
 
-The Streamlit app asks for a Garmin email and password and saves legacy login tokens. The importer queries road and trail runs separately, guesses distance and duration units from numeric thresholds, and initializes SQLite tables without reading or writing cached records. [Streamlit connection flow](../app.py#L218) · [Garmin client](../garmin_client.py#L78) · [Activity parsing](../garmin_client.py#L340)
+The Streamlit app asks for a Garmin email and password and saves legacy login tokens. The importer queries road and trail runs separately, guesses distance and duration units from numeric thresholds, and initializes SQLite tables without reading or writing cached records. [Streamlit connection flow](../../../app.py#L218) · [Garmin client](../../../garmin_client.py#L78) · [Activity parsing](../../../garmin_client.py#L340)
 
 ## Desired outcome
 
@@ -22,13 +40,13 @@ The first **Sync now** action requests the last 28 completed days. Preserve ever
 - Refresh a short overlap for late uploads or edits. Upsert daily records by date and activities by Garmin ID. Verify a second sync creates no duplicates and a partial failure preserves the last good data. Show requested range, coverage, and last successful sync in the app. Show readiness as unavailable when it lacks required inputs.
 - Renew an expired bearer token and retry an unauthorized data request at most once. Show a clear key replacement message if the exchange fails due to an invalid or expired key. Back off on throttling or transient failures. Keep credentials out of the UI, logs, exports, and source control.
 - After the Personal API smoke test passes, remove the app’s password login and legacy environment settings, and update setup instructions. Preserve any existing fitness records and retire only app-owned legacy credentials.
-- Validate field mapping and sync behavior with sample payloads and exercise the Streamlit connect and refresh flow against a mocked client. The repo currently has four passing tests and six setup errors from unregistered fixtures. Restore the relevant test setup as part of validating the new connection flow. [Fixture builders](../tests/conftest.py) · [Streamlit test harness](../tests/test_app.py#L25)
+- Validate field mapping and sync behavior with sample payloads and exercise the Streamlit connect and refresh flow against a mocked client. The repo currently has four passing tests and six setup errors from unregistered fixtures. Restore the relevant test setup as part of validating the new connection flow. [Fixture builders](../../../tests/conftest.py) · [Streamlit test harness](../../../tests/test_app.py#L25)
 
 ## Relevant references
 
 - [Garmin Personal API Swagger docs](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/)
 - [Garmin Connect Personal API key settings](https://connect.garmin.com/app/settings/personalApiToken)
 
-## Completion
+## Close-Out Evidence
 
 Pending implementation and live validation.
