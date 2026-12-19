@@ -1,0 +1,22 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Local databases & caches
+*.db
+*.sqlite
+*.sqlite3
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Local agent/harness state
+.harness/
+/AGENTS.local.md
+/CLAUDE.local.md
+/harness-config.json
+/conversations/
+/harness/reports/

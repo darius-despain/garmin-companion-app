@@ -1,13 +1,32 @@
-# GAR-004 Running load, strength, and technique guidance
+---
+id: SPEC-004
+legacy_id: GAR-004
+title: Running load, strength, and technique guidance
+status: ready
+priority: unassigned
+target_packages:
+  - analytics.py
+  - app.py
+  - garmin_client.py
+adrs_referenced:
+  - ADR-002
+  - ADR-003
+dependencies:
+  - SPEC-002
+  - SPEC-003
+ux_mock_required: true
+feature_file: null
+---
 
-- **Status** ready
-- **Priority** unassigned
-- **Source** Personal Garmin app request, 2026-11-21
-- **Dependencies** [GAR-002](GAR-002-garmin-personal-api.md), [GAR-003](GAR-003-training-exports-and-charts.md)
+# SPEC-004 — Running load, strength, and technique guidance
+
+- **Legacy ID:** GAR-004
+- **Source:** Personal Garmin app request, 2026-11-21
+- **Dependencies:** `SPEC-002`, `SPEC-003`
 
 ## Problem
 
-The current PUSH, CRUISE, and RECOVER tiers use HRV, resting HR, and sleep. They omit recent training load and can produce a tier from neutral fallback values when metrics are missing. The existing aerobic efficiency formula can also show improvement when heart rate rises at the same pace. [Readiness calculation](../analytics.py#L58) · [Running efficiency calculation](../analytics.py#L243)
+The current PUSH, CRUISE, and RECOVER tiers use HRV, resting HR, and sleep. They omit recent training load and can produce a tier from neutral fallback values when metrics are missing. The existing aerobic efficiency formula can also show improvement when heart rate rises at the same pace. [Readiness calculation](../../../analytics.py#L58) · [Running efficiency calculation](../../../analytics.py#L243)
 
 ## Desired outcome
 
@@ -17,7 +36,7 @@ Implement running load and comparable-run efficiency first. Add optional workout
 
 ## UX kickoff
 
-At ticket kickoff, mock the next-workout recommendation, its evidence, and how strength or technique context appears when available. Walk through each readiness state, including mixed signals and insufficient data, at desktop and phone widths. Agree on the behavior before implementing. [UX mock review skill](../.agents/skills/ux-mock-review/SKILL.md)
+At ticket kickoff, mock the next-workout recommendation, its evidence, and how strength or technique context appears when available. Walk through each readiness state, including mixed signals and insufficient data, at desktop and phone widths. Agree on the behavior before implementing. [UX mock review skill](../../../.agents/skills/ux-mock-review/SKILL.md)
 
 ## Acceptance criteria
 
@@ -32,8 +51,8 @@ At ticket kickoff, mock the next-workout recommendation, its evidence, and how s
 
 ## Relevant references
 
-- [Current recovery-gap rules](../analytics.py#L387)
+- [Current recovery-gap rules](../../../analytics.py#L387)
 
-## Completion
+## Close-Out Evidence
 
 Pending implementation.

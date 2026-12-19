@@ -1,13 +1,31 @@
-# GAR-003 Training exports and charts
+---
+id: SPEC-003
+legacy_id: GAR-003
+title: Training exports and charts
+status: ready
+priority: unassigned
+target_packages:
+  - app.py
+  - analytics.py
+  - garmin_client.py
+adrs_referenced:
+  - ADR-002
+  - ADR-003
+dependencies:
+  - SPEC-002
+ux_mock_required: true
+feature_file: null
+---
 
-- **Status** ready
-- **Priority** unassigned
-- **Source** Personal Garmin app request, 2026-11-21
-- **Dependencies** [GAR-002](GAR-002-garmin-personal-api.md)
+# SPEC-003 — Training exports and charts
+
+- **Legacy ID:** GAR-003
+- **Source:** Personal Garmin app request, 2026-11-21
+- **Dependencies:** `SPEC-002`
 
 ## Problem
 
-The dashboard shows an overall readiness score and short recovery sparklines. Downloads, a view that puts training volume next to recovery, and the date of the last run of each type would make that data easier to use. [Current dashboard](../app.py#L318)
+The dashboard shows an overall readiness score and short recovery sparklines. Downloads, a view that puts training volume next to recovery, and the date of the last run of each type would make that data easier to use. [Current dashboard](../../../app.py#L318)
 
 ## Desired outcome
 
@@ -22,7 +40,7 @@ Show the most recent **low aerobic (easy/base)** run, **high aerobic (tempo/stea
 
 ## UX kickoff
 
-At ticket kickoff, mock the charts, run recency indicators, date and sport filters, and CSV and JSON export flows with sample data. Walk through a recent sprint, a sprint gap of at least two weeks, and incomplete history at desktop and phone widths. Agree on indicator placement, export scope preview, and completion feedback before implementing. [UX mock review skill](../.agents/skills/ux-mock-review/SKILL.md)
+At ticket kickoff, mock the charts, run recency indicators, date and sport filters, and CSV and JSON export flows with sample data. Walk through a recent sprint, a sprint gap of at least two weeks, and incomplete history at desktop and phone widths. Agree on indicator placement, export scope preview, and completion feedback before implementing. [UX mock review skill](../../../.agents/skills/ux-mock-review/SKILL.md)
 
 ## Acceptance criteria
 
@@ -33,7 +51,7 @@ At ticket kickoff, mock the charts, run recency indicators, date and sport filte
 - Both downloads use data already on screen and work when Garmin is unreachable. Export totals match the charts for the same scope. Check a custom range with a partial first or last week and distinguish days with no logged workouts, unknown activity coverage, and user-confirmed rest.
 - Preview the JSON fields before download. Exclude credentials, account identifiers, activity titles and notes, exact start times, GPS coordinates, and raw FIT by default. Keep date and sport so the analysis can refer back to specific workouts.
 - Check the Personal API terms presented in Garmin’s signed-in key settings before using a download with an external model. The public FAQ covers individual use and the key setup flow. [Garmin key setup](https://developer.garmin.com/gc-developer-program/personal/personal-faq/)
-- Base the first charts and exports on measured or logged values. Show the updated running efficiency and dated guidance when [GAR-004](GAR-004-training-decisions.md) delivers them.
+- Base the first charts and exports on measured or logged values. Show the updated running efficiency and dated guidance when `SPEC-004` delivers them.
 - Pair the JSON export with a copyable prompt for Gemini or another LLM. The workflow is a user-selected file upload. Direct model calls are a later feature that can reuse the same JSON schema.
 
 ## Example prompt
@@ -42,8 +60,8 @@ At ticket kickoff, mock the charts, run recency indicators, date and sport filte
 
 ## Relevant references
 
-- [Existing Plotly charts](../app.py#L367)
+- [Existing Plotly charts](../../../app.py#L367)
 
-## Completion
+## Close-Out Evidence
 
 Pending implementation.
