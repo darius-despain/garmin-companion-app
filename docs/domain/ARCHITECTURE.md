@@ -51,13 +51,13 @@ app.py (Streamlit + Plotly UI)
 | `Activity` | `id`, `type`, `date`, `distance_km`, `duration_minutes`, `avg_hr`, `elevation_gain` |
 
 SQLite tables initialized in `~/.garminconnect/cache.db`:
-- `daily_metrics(date TEXT PRIMARY KEY, data TEXT NOT NULL, last_updated TIMESTAMP)`
-- `activities(id TEXT PRIMARY KEY, activity_type TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL, last_updated TIMESTAMP)`
+- `daily_metrics(date TEXT PRIMARY KEY, data TEXT NOT NULL, last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`
+- `activities(id TEXT PRIMARY KEY, activity_type TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL, last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`
 
 ## Runtime constraints and test layout
 
 - **Python:** 3.11+ declared (`requirements.txt`); 3.12 target for official Personal API client (`ADR-001`, `SPEC-002`).
-- **Privacy & credentials:** Single-user local execution; credentials stay in `.env` or server-side environment outside Git, UI, logs, and exports (`ADR-002`).
+- **Privacy & credentials:** Single-user local execution; `ADR-002` targets keeping credentials strictly in server-side env outside Git, UI, logs, and exports. Currently (pre-`SPEC-002`), `app.py` pre-populates sidebar login inputs from `.env` (`GARMIN_USERNAME`/`GARMIN_PASSWORD`) and `garmin_client.py` persists `token` and `username` in `~/.garminconnect/tokens.yaml`.
 - **Tests:**
   - `tests/test_e2e_standalone.py`: stdlib `unittest` suite exercising `analytics.py` directly.
   - `tests/test_app.py`: pytest + `streamlit.testing.v1.AppTest` UI tests.

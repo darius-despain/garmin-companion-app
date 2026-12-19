@@ -2,7 +2,7 @@
 id: SPEC-XXX
 legacy_id: null
 title: Short descriptive title
-status: ready # draft | ready | in-progress | blocked | done | cancelled
+status: ready # idea | draft | ready | in-progress | blocked | done | cancelled
 priority: unassigned # high | medium | low | unassigned
 target_packages:
   - garmin_client.py
@@ -11,7 +11,7 @@ target_packages:
 adrs_referenced: []
 dependencies: []
 ux_mock_required: false
-feature_file: SPEC-XXX-short-title.feature
+feature_file: SPEC-XXX-short-title.feature # or null
 ---
 
 # SPEC-XXX — Short descriptive title
