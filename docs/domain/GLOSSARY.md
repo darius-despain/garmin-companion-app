@@ -21,7 +21,7 @@
 
 ## Conditioning and gap analysis
 
-- **Aerobic Efficiency:** Current index computed by `analytics.calculate_aerobic_efficiency()` as `pace / (avg_hr - resting_hr)` (pace in `min/km`; uses `max(40, avg_hr - 50)` when `resting_hr` is absent or `<= 0`).
+- **Aerobic Efficiency:** Current index computed by `analytics.calculate_aerobic_efficiency()` as `pace / (avg_hr - resting_hr)` (pace in `min/km`; uses `max(40, avg_hr - 50)` when `resting_hr` is `None`, while `analyze_conditioning_trend()` supplies `avg_rhr = 50` when no positive RHR exists).
 - **Conditioning Trend (`ConditioningTrend`):** Comparison of recent runs (`d >= max(dates) - 7 days`, inclusive) against prior baseline runs in `analytics.analyze_conditioning_trend()`:
   - `Improving`: change `>= +5%`
   - `Slumping`: change `<= -5%`
